@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2015-2025 caixw
+// SPDX-FileCopyrightText: 2015-2026 caixw
 //
 // SPDX-License-Identifier: MIT
 
-//go:generate web locale -l=und -m -f=yaml ./
-//go:generate web update-locale -src=./locales/und.yaml -dest=./locales/zh.yaml
+//go:generate gomsgs extract -l=und -m -f=yaml -tag=comment -func=github.com/issue9/localeutil.Phrase,github.com/issue9/localeutil.Error,github.com/issue9/localeutil.StringPhrase ./
+//go:generate gomsgs update -src=./locales/und.yaml -dest=./locales/zh.yaml
 
 package upload
 
@@ -18,7 +18,7 @@ import (
 	"sync"
 
 	"github.com/issue9/localeutil"
-	"github.com/issue9/watermark"
+	"github.com/issue9/watermark/v2"
 )
 
 // 常用错误类型
@@ -123,8 +123,16 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 
 	if u.watermark != nil && watermark.IsAllowExt(ext) {
 		// NOTE: srcFile 目前是可以转换为 io.ReadWriteSeeker 类型的
-		if err = u.watermark.Mark(srcFile.(io.ReadWriteSeeker), ext); err != nil {
+		n, err := u.watermark.Mark(srcFile.(io.ReadWriteSeeker), ext)
+		if err != nil {
 			return "", err
+		}
+
+		// srcFile 的底层应该是 [*os.File]
+		if t, ok := srcFile.(interface{ Truncate(int64) error }); ok {
+			if err := t.Truncate(n); err != nil {
+				return "", err
+			}
 		}
 	}
 
@@ -142,7 +150,7 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 // padding 为水印在目标不图像上的留白大小；
 // pos 水印的位置。
 func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) error {
-	w, err := watermark.NewFromFile(path, padding, pos)
+	w, err := watermark.NewFromFile(path, watermark.WithPadding(padding), watermark.WithPosition(pos))
 	if err == nil {
 		u.SetWatermark(w)
 	}
@@ -155,7 +163,7 @@ func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) e
 // padding 为水印在目标不图像上的留白大小；
 // pos 水印的位置；
 func (u *Upload) SetWatermarkFS(fs fs.FS, path string, padding int, pos watermark.Pos) error {
-	w, err := watermark.NewFromFS(fs, path, padding, pos)
+	w, err := watermark.NewFromFS(fs, path, watermark.WithPadding(padding), watermark.WithPosition(pos))
 	if err == nil {
 		u.SetWatermark(w)
 	}
