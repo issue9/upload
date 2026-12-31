@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/issue9/assert/v6"
@@ -29,8 +31,8 @@ func TestNew(t *testing.T) {
 	root, err := os.OpenRoot("./testdir")
 	a.NotError(err).NotNil(root)
 
-	s, err := NewLocalSaver(root, "", FilenameAI)
-	a.NotError(err).NotNil(s)
+	s := NewLocalSaver(root, "", FilenameAI)
+	a.NotNil(s)
 
 	u := New(s, 10*1024, "gif", ".png", ".GIF")
 	a.NotNil(u)
@@ -44,8 +46,8 @@ func TestUpload_isAllowExt(t *testing.T) {
 	root, err := os.OpenRoot("./testdir")
 	a.NotError(err).NotNil(root)
 
-	s, err := NewLocalSaver(root, "", FilenameAI)
-	a.NotError(err).NotNil(s)
+	s := NewLocalSaver(root, "", FilenameAI)
+	a.NotNil(s)
 
 	u := New(s, 10*1024, "gif", ".png", ".GIF")
 	a.NotError(err)
@@ -71,8 +73,8 @@ func TestUpload_Do(t *testing.T) {
 	a.NotError(err).NotNil(root)
 	defer root.Close()
 
-	s, err := NewLocalSaver(root, "https://example.com", FilenameAI)
-	a.NotError(err).NotNil(s)
+	s := NewLocalSaver(root, "https://example.com", FilenameAI)
+	a.NotNil(s)
 
 	u := New(s, 10*1024, "xml")
 	a.NotError(err)
@@ -111,8 +113,8 @@ func TestUpload_Do_WithWatermark(t *testing.T) {
 	a.NotError(err).NotNil(root)
 	defer root.Close()
 
-	s, err := NewLocalSaver(root, "", FilenameAI)
-	a.NotError(err).NotNil(s)
+	s := NewLocalSaver(root, "", FilenameAI)
+	a.NotNil(s)
 
 	wm, err := watermark.New(bytes.NewReader(newPNG(t, 8, 8, color.RGBA{R: 255, A: 255})), ".png")
 	a.NotError(err).NotNil(wm)
@@ -187,6 +189,70 @@ func newPNG(t *testing.T, w, h int, c color.Color) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// 并发设置水印与上传不得产生数据竞争
+func TestUpload_SetWatermarkConcurrent(t *testing.T) {
+	a := assert.New(t, false)
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	a.NotError(err).NotNil(root)
+	defer root.Close()
+
+	s := NewLocalSaver(root, "", FilenameAI)
+	wm, err := watermark.New(bytes.NewReader(newPNG(t, 8, 8, color.RGBA{R: 255, A: 255})), ".png")
+	a.NotError(err).NotNil(wm)
+
+	u := New(s, 10*1024, ".png")
+	orig := newPNG(t, 16, 16, color.RGBA{B: 255, A: 255})
+	body, ct := formDataBytes(a, "a.png", orig)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			u.SetWatermark(wm)
+			u.SetWatermark(nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			r, err := http.NewRequest(http.MethodPost, "/upload", bytes.NewReader(body.Bytes()))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			r.Header.Set("Content-Type", ct)
+			if paths, err := u.Do("file", r); err != nil || len(paths) != 1 {
+				t.Errorf("Do() = %v, %v", paths, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+}
+
+// 超长文件名会让 fs.Stat 返回 ENAMETOOLONG，FilenameAI 不得因此死循环
+func TestUpload_Do_LongFilename(t *testing.T) {
+	a := assert.New(t, false)
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	a.NotError(err).NotNil(root)
+	defer root.Close()
+
+	s := NewLocalSaver(root, "", FilenameAI)
+	a.NotNil(s)
+
+	u := New(s, 10*1024, ".png")
+	body, ct := formDataBytes(a, strings.Repeat("a", 300)+".png", []byte("x"))
+	r, err := http.NewRequest(http.MethodPost, "/upload", body)
+	a.NotError(err).NotNil(r)
+	r.Header.Set("Content-Type", ct)
+
+	_, err = u.Do("file", r)
+	a.Error(err)
 }
 
 // origin 未加水印的原始图片

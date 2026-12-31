@@ -5,6 +5,7 @@
 package upload
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,6 +28,21 @@ func TestFilenameAI(t *testing.T) {
 	f := FilenameAI(os.DirFS(dir), "abc", "")
 	a.Equal(f, "abc")
 
-	f = FilenameAI(os.DirFS(dir), "testdir/file.xml", ".xml")
+	f = FilenameAI(os.DirFS(dir), "testdir/file", ".xml")
 	a.Equal(f, "testdir/file_1.xml")
+}
+
+// statErrFS 让 Stat 恒返回指定错误，用于模拟 Stat 失败（非 os.ErrNotExist）
+type statErrFS struct{ err error }
+
+func (f statErrFS) Open(string) (fs.File, error) { return nil, f.err }
+func (f statErrFS) Stat(string) (fs.FileInfo, error) {
+	return nil, f.err
+}
+
+func TestFilenameAI_StatError(t *testing.T) {
+	a := assert.New(t, false)
+
+	// Stat 返回非 os.ErrNotExist 的错误时不得死循环，应直接返回当前名字交由 Create 报错。
+	a.Equal(FilenameAI(statErrFS{err: fs.ErrPermission}, "base", ".png"), "base.png")
 }

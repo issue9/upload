@@ -31,11 +31,11 @@ var (
 
 // Upload 用于处理文件上传
 type Upload struct {
-	saver     Saver
-	maxSize   int64
-	exts      []string
-	watermark *watermark.Watermark
-	moveMux   sync.Mutex
+	saver        Saver
+	maxSize      int64
+	exts         []string
+	watermark    *watermark.Watermark
+	watermarkMux sync.RWMutex // 保护 watermark 字段的并发读写
 }
 
 func ErrNotAllowExt() error { return errNotAllowExt }
@@ -53,6 +53,10 @@ func New(saver Saver, maxSize int64, exts ...string) *Upload {
 	// 确保所有的后缀名都是以.作为开始符号的。
 	es := make([]string, 0, len(exts))
 	for _, ext := range exts {
+		if len(ext) == 0 {
+			panic("exts 参数不能是空字符串")
+		}
+
 		if ext[0] != '.' {
 			ext = "." + ext
 		}
@@ -111,7 +115,10 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 		return "", ErrNotAllowSize()
 	}
 
-	ext := strings.ToLower(filepath.Ext(head.Filename))
+	extRaw := filepath.Ext(head.Filename)
+	base := strings.TrimSuffix(head.Filename, extRaw)
+
+	ext := strings.ToLower(extRaw)
 	if !u.isAllowExt(ext) {
 		return "", ErrNotAllowExt()
 	}
@@ -124,14 +131,14 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 
 	var file multipart.File = srcFile
 	if u.watermark != nil && watermark.IsAllowExt(ext) {
-		file, err = u.markFile(srcFile, ext)
+		file, err = markFile(srcFile, ext, u.watermark)
 		if err != nil {
 			return "", err
 		}
 		defer file.Close()
 	}
 
-	p, err := u.saver.Save(file, head.Filename, ext)
+	p, err := u.saver.Save(file, base, ext)
 	if err != nil {
 		return "", err
 	}
@@ -144,7 +151,7 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 // 若 src 本身支持写入，则直接原地打水印并按返回的字节数截断；
 // 否则（如内存中的 [multipart.File]）从池中获取可复用的缓冲区完成处理，
 // 此时返回的 [multipart.File] 需由调用方在内容使用完毕后调用 Close 归还缓冲区。
-func (u *Upload) markFile(src multipart.File, ext string) (multipart.File, error) {
+func markFile(src multipart.File, ext string, wm *watermark.Watermark) (multipart.File, error) {
 	var w writer
 	var ok bool
 	if w, ok = src.(writer); !ok { // src 若本身可读写（如落盘的 *os.File），直接原地打水印，省去一次拷贝。
@@ -154,7 +161,7 @@ func (u *Upload) markFile(src multipart.File, ext string) (multipart.File, error
 		}
 	}
 
-	n, err := u.watermark.Mark(w, ext)
+	n, err := wm.Mark(w, ext)
 	if err != nil {
 		return nil, errors.Join(err, w.Close())
 	}
@@ -173,6 +180,8 @@ func (u *Upload) markFile(src multipart.File, ext string) (multipart.File, error
 // path 为水印文件的路径；
 // padding 为水印在目标不图像上的留白大小；
 // pos 水印的位置。
+//
+// NOTE: 该方法不是并发安全的。
 func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) error {
 	w, err := watermark.NewFromFile(path, watermark.WithPadding(padding), watermark.WithPosition(pos))
 	if err == nil {
@@ -186,6 +195,8 @@ func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) e
 // path 为水印文件的路径；
 // padding 为水印在目标不图像上的留白大小；
 // pos 水印的位置；
+//
+// NOTE: 该方法不是并发安全的。
 func (u *Upload) SetWatermarkFS(fs fs.FS, path string, padding int, pos watermark.Pos) error {
 	w, err := watermark.NewFromFS(fs, path, watermark.WithPadding(padding), watermark.WithPosition(pos))
 	if err == nil {
@@ -197,6 +208,8 @@ func (u *Upload) SetWatermarkFS(fs fs.FS, path string, padding int, pos watermar
 // SetWatermark 设置水印的相关参数
 //
 // 如果 w 为 nil，则表示取消水印
+//
+// NOTE: 该方法不是并发安全的。
 func (u *Upload) SetWatermark(w *watermark.Watermark) { u.watermark = w }
 
 // AllowWatermarkExts 允许的水印类型
