@@ -8,6 +8,7 @@
 package upload
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -121,27 +122,50 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 	}
 	defer srcFile.Close()
 
+	var file multipart.File = srcFile
 	if u.watermark != nil && watermark.IsAllowExt(ext) {
-		// NOTE: srcFile 目前是可以转换为 io.ReadWriteSeeker 类型的
-		n, err := u.watermark.Mark(srcFile.(io.ReadWriteSeeker), ext)
+		file, err = u.markFile(srcFile, ext)
 		if err != nil {
 			return "", err
 		}
-
-		// srcFile 的底层应该是 [*os.File]
-		if t, ok := srcFile.(interface{ Truncate(int64) error }); ok {
-			if err := t.Truncate(n); err != nil {
-				return "", err
-			}
-		}
+		defer file.Close()
 	}
 
-	p, err := u.saver.Save(srcFile, head.Filename, ext)
+	p, err := u.saver.Save(file, head.Filename, ext)
 	if err != nil {
 		return "", err
 	}
 
 	return p, nil
+}
+
+// 为图片打上水印并返回可供 [Saver.Save] 使用的内容
+//
+// 若 src 本身支持写入，则直接原地打水印并按返回的字节数截断；
+// 否则（如内存中的 [multipart.File]）从池中获取可复用的缓冲区完成处理，
+// 此时返回的 [multipart.File] 需由调用方在内容使用完毕后调用 Close 归还缓冲区。
+func (u *Upload) markFile(src multipart.File, ext string) (multipart.File, error) {
+	var w writer
+	var ok bool
+	if w, ok = src.(writer); !ok { // src 若本身可读写（如落盘的 *os.File），直接原地打水印，省去一次拷贝。
+		w = newWriter()
+		if _, err := io.Copy(w, src); err != nil {
+			return nil, errors.Join(err, w.Close())
+		}
+	}
+
+	n, err := u.watermark.Mark(w, ext)
+	if err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+
+	if err := w.Truncate(n); err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+	if _, err := w.Seek(0, io.SeekStart); err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+	return w, nil
 }
 
 // SetWatermarkFile 设置水印的相关参数

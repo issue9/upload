@@ -29,9 +29,11 @@ _testmain.go
 .vscode/
 .vs/
 
+# ai
+.workbuddy/
+
 # osx
 .DS_Store
 
 example/upload/
 testdir/20*/
-testdir/file_1.xml
