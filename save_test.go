@@ -5,6 +5,7 @@
 package upload
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,4 +46,27 @@ func TestFilenameAI_StatError(t *testing.T) {
 
 	// Stat 返回非 os.ErrNotExist 的错误时不得死循环，应直接返回当前名字交由 Create 报错。
 	a.Equal(FilenameAI(statErrFS{err: fs.ErrPermission}, "base", ".png"), "base.png")
+}
+
+func TestLocalSaver_Delete(t *testing.T) {
+	a := assert.New(t, false)
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	a.NotError(err).NotNil(root)
+	defer root.Close()
+
+	s := NewLocalSaver(root, "https://example.com", FilenameAI)
+	f := newWriter()
+	defer f.Close()
+	_, err = f.Write([]byte("<a/>"))
+	a.NotError(err)
+	_, err = f.Seek(0, io.SeekStart)
+	a.NotError(err)
+
+	p, err := s.Save(f, "a", ".xml")
+	a.NotError(err).Equal(p, "https://example.com/a.xml")
+
+	a.NotError(s.Delete(p))
+	_, err = s.Open("a.xml")
+	a.Error(err)
 }

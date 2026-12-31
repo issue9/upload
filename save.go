@@ -24,7 +24,7 @@ type Saver interface {
 
 	// Save 保存用户上传的文件
 	//
-	// basae 为用户上传时的文件名，不包含扩展名部分；
+	// base 为用户上传时的文件名，不包含扩展名部分；
 	// ext 为 扩展名部分，包含 .；
 	// 返回该文件对应的唯一标记。
 	Save(file multipart.File, base string, ext string) (string, error)

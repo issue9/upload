@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/issue9/localeutil"
 	"github.com/issue9/watermark/v2"
@@ -31,11 +30,10 @@ var (
 
 // Upload 用于处理文件上传
 type Upload struct {
-	saver        Saver
-	maxSize      int64
-	exts         []string
-	watermark    *watermark.Watermark
-	watermarkMux sync.RWMutex // 保护 watermark 字段的并发读写
+	saver     Saver
+	maxSize   int64
+	exts      []string
+	watermark *watermark.Watermark
 }
 
 func ErrNotAllowExt() error { return errNotAllowExt }
@@ -50,6 +48,10 @@ func ErrNoUploadFile() error { return errNoUploadFile }
 //
 // exts 允许的扩展名，若为空，将不允许任何文件上传；
 func New(saver Saver, maxSize int64, exts ...string) *Upload {
+	if saver == nil {
+		panic("saver 参数不能为 nil")
+	}
+
 	// 确保所有的后缀名都是以.作为开始符号的。
 	es := make([]string, 0, len(exts))
 	for _, ext := range exts {
@@ -85,7 +87,12 @@ func (u *Upload) isAllowExt(ext string) bool { return slices.Contains(u.exts, ex
 // NOTE: 若是多文件上传，其中某一个文件不符合要求，会中断后续操作，
 // 但是已经处理成功的也会返回给用户，所以可能会出现两个返回参数都不为 nil 的情况。
 func (u *Upload) Do(field string, r *http.Request) ([]string, error) {
+	// 限制请求体上限为 maxSize，避免超大请求被完整接收。
+	r.Body = http.MaxBytesReader(nil, r.Body, u.maxSize)
 	if err := r.ParseMultipartForm(u.maxSize); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return nil, ErrNotAllowSize()
+		}
 		return nil, err
 	}
 
@@ -138,12 +145,7 @@ func (u *Upload) moveFile(head *multipart.FileHeader) (string, error) {
 		defer file.Close()
 	}
 
-	p, err := u.saver.Save(file, base, ext)
-	if err != nil {
-		return "", err
-	}
-
-	return p, nil
+	return u.saver.Save(file, base, ext)
 }
 
 // 为图片打上水印并返回可供 [Saver.Save] 使用的内容
@@ -177,9 +179,7 @@ func markFile(src multipart.File, ext string, wm *watermark.Watermark) (multipar
 
 // SetWatermarkFile 设置水印的相关参数
 //
-// path 为水印文件的路径；
-// padding 为水印在目标不图像上的留白大小；
-// pos 水印的位置。
+// 参数说明可参考 [Upload.SetWatermarkFS]
 //
 // NOTE: 该方法不是并发安全的。
 func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) error {
@@ -193,7 +193,7 @@ func (u *Upload) SetWatermarkFile(path string, padding int, pos watermark.Pos) e
 // SetWatermarkFS 设置水印的相关参数
 //
 // path 为水印文件的路径；
-// padding 为水印在目标不图像上的留白大小；
+// padding 为水印在目标图像上的留白大小；
 // pos 水印的位置；
 //
 // NOTE: 该方法不是并发安全的。

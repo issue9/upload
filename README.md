@@ -9,12 +9,18 @@ upload
 处理上传文件，若是图片还可以设置水印。
 
 ```go
-s, err := NewLocalSaver(os.OpenRoot("~/uploads/"), nil)
+root, err := os.OpenRoot("./uploads/")
+if err != nil {
+    panic(err)
+}
+defer root.Close()
+
+s := upload.NewLocalSaver(root, "", nil)
 u := upload.New(s, 1024*1024*10, ".txt", ".jpg", ".png")
-u.SetWatermark(...) // 设置水印图片
+u.SetWatermarkFile("./watermark.png", 0, watermark.BottomRight) // 可根据需要设置水印图片
 
 func(w http.ResponseWriter, r *http.Request) {
-    if r.Method="POST"{
+    if r.Method == http.MethodPost {
         u.Do("files", r) // 执行上传操作
     }
 }

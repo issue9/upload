@@ -16,8 +16,9 @@ import (
 const addr = ":8082"
 
 func h(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
 		post(w, r)
+		return
 	}
 
 	get(w)
@@ -47,11 +48,9 @@ func post(_ http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Panic(err)
 	}
+	defer root.Close()
 
-	s, err := upload.NewLocalSaver(root, "", upload.FilenameAI)
-	if err != nil {
-		log.Panic(err)
-	}
+	s := upload.NewLocalSaver(root, "", upload.FilenameAI)
 
 	u := upload.New(s, 1024*1024, ".txt", ".gif", ".png")
 

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2015-2025 caixw
+// SPDX-FileCopyrightText: 2015-2026 caixw
 //
 // SPDX-License-Identifier: MIT
 
@@ -6,12 +6,19 @@
 //
 // 处理上传文件，若是图片还可以设置水印。
 //
-//	s, err := NewLocalSaver(os.OpenRoot("~/uploads/"), "2006/01/02/", nil)
-//	u := upload.New(s, 1024*1024*10, ".txt", ".jpg", ".png")
-//	u.SetWatermarkFile(...) // 可根据需要设置水印图片
+//	root, err := os.OpenRoot("./uploads/")
+//	if err != nil {
+//		panic(err)
+//	}
+//	defer root.Close()
+//
+//	s := NewLocalSaver(root, "", nil)
+//	u := New(s, 1024*1024*10, ".txt", ".jpg", ".png")
+//	u.SetWatermarkFile("./watermark.png", 0, watermark.BottomRight) // 可根据需要设置水印图片
+//
 //	func(w http.ResponseWriter, r *http.Request) {
-//	   if r.Method="POST"{
-//	       u.Do("files", r) // 执行上传操作
-//	   }
+//		if r.Method == http.MethodPost {
+//			u.Do("files", r) // 执行上传操作
+//		}
 //	}
 package upload
